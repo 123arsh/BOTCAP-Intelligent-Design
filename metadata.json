@@ -1,0 +1,6 @@
+{
+  "name": "BOTCAP — Hydration, Redefined.",
+  "description": "Minimalist Apple-inspired 3D product launch experience for BOTCAP precision stainless-steel water bottles, featuring scroll-controlled cap unscrewing choreography.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

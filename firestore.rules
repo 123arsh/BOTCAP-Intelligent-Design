@@ -1,0 +1,215 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core reusable security primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'arshhhhdip@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isStoreManager() {
+      return isVerified() && exists(/databases/$(database)/documents/storeManagers/$(request.auth.uid));
+    }
+
+    function isStaff() {
+      return isAdmin() || isStoreManager();
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidHttpsUrl(url) {
+      return url is string && url.size() <= 512 && url.matches('^https://.*');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string
+        && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string
+        && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('photoURL' in data) || data.photoURL == '' || isValidHttpsUrl(data.photoURL))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderRecord(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'paymentRef',
+          'paymentMode',
+          'paymentMethod',
+          'paymentStatus',
+          'totalInr',
+          'itemCount',
+          'itemsSummary',
+          'shippingName',
+          'shippingCity',
+          'shippingPincode',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'paymentRef',
+          'paymentMode',
+          'paymentMethod',
+          'paymentStatus',
+          'totalInr',
+          'itemCount',
+          'itemsSummary',
+          'shippingName',
+          'shippingCity',
+          'shippingPincode',
+          'createdAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.paymentRef is string
+        && data.paymentRef.size() >= 4 && data.paymentRef.size() <= 128
+        && data.paymentRef.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.paymentMode in ['live', 'sandbox']
+        && data.paymentMethod in ['upi', 'card', 'netbanking', 'razorpay']
+        && data.paymentStatus in ['paid', 'test_paid']
+        && (
+          (data.paymentMode == 'live' && data.paymentStatus == 'paid')
+          || (data.paymentMode == 'sandbox' && data.paymentStatus == 'test_paid')
+        )
+        && data.totalInr is number
+        && data.totalInr >= 449 && data.totalInr <= 50000
+        && data.itemCount is number
+        && data.itemCount >= 1 && data.itemCount <= 50
+        && data.itemsSummary is string
+        && data.itemsSummary.size() >= 3 && data.itemsSummary.size() <= 300
+        && data.shippingName is string
+        && data.shippingName.size() >= 2 && data.shippingName.size() <= 100
+        && data.shippingCity is string
+        && data.shippingCity.size() >= 2 && data.shippingCity.size() <= 80
+        && data.shippingPincode is string
+        && data.shippingPincode.size() == 6
+        && data.shippingPincode.matches('^[0-9]{6}$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorEmail', 'action', 'target', 'detail', 'createdAt'])
+        && data.keys().hasOnly(['actorUid', 'actorEmail', 'action', 'target', 'detail', 'createdAt'])
+        && data.actorUid is string
+        && data.actorUid == request.auth.uid
+        && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
+        && data.actorUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.actorEmail is string
+        && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160
+        && data.action is string
+        && data.action.size() >= 2 && data.action.size() <= 64
+        && data.target is string
+        && data.target.size() >= 1 && data.target.size() <= 128
+        && data.detail is string
+        && data.detail.size() >= 1 && data.detail.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    // Trusted RBAC role marker collections (no client writes allowed)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list, write: if false;
+    }
+
+    match /storeManagers/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list, write: if false;
+    }
+
+    // Private customer profile documents (strict owner-only PII isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+
+      allow delete: if false;
+
+      // Immutable customer order receipts under owning user
+      match /orders/{orderId} {
+        allow get: if isValidId(userId)
+          && isValidId(orderId)
+          && (
+            (isOwner(userId) && existing().ownerId == request.auth.uid)
+            || isAdmin()
+          );
+
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid)
+          || isAdmin();
+
+        allow create: if isValidId(userId)
+          && isValidId(orderId)
+          && isOwner(userId)
+          && isValidOrderRecord(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update, delete: if false;
+      }
+    }
+
+    // Append-only administrative audit logs (no update or delete allowed)
+    match /adminAuditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isStaff()
+        && isValidAuditLog(incoming())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}
